@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Zenoho — BMI Calculator</title>
+<script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:'Segoe UI',sans-serif;background:linear-gradient(135deg,#1e1b4b 0%,#312e81 60%,#4c1d95 100%);min-height:100vh}
+  input,select,button{font-family:inherit}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const SB_URL = "https://qfvzciqcfotdddolnhhg.supabase.co";
+const SB_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFmdnpjaXFjZm90ZGRkb2xuaGhnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzc4ODc4MDgsImV4cCI6MjA5MzQ2MzgwOH0.0uweVpD45ei9qKJWIMzqznLTDPPewkIQbqiBJKnk_h0";
+
+const sb = {
+  query(table, method="GET", body=null, filters="") {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open(method, `${SB_URL}/rest/v1/${table}${filters}`);
+      xhr.setRequestHeader("apikey", SB_KEY);
+      xhr.setRequestHeader("Authorization", `Bearer ${SB_KEY}`);
+      xhr.setRequestHeader("Content-Type", "application/json");
+      if(method==="POST") xhr.setRequestHeader("Prefer","return=minimal");
+      xhr.onload = () => {
+        if(xhr.status>=200&&xhr.status<300){try{resolve(JSON.parse(xhr.responseText))}catch{resolve(true)}}
+        else{try{reject(new Error(JSON.parse(xhr.responseText).message||xhr.statusText))}catch{reject(new Error(xhr.statusText))}}
+      };
+      xhr.onerror = () => reject(new Error("Network error"));
+      xhr.send(body?JSON.stringify(body):null);
+    });
+  },
+  get:(table,filters="")=>sb.query(table,"GET",null,filters),
+  post:(table,body)=>sb.query(table,"POST",body),
+};
+
+const MAX_ATTEMPTS=5, LOCKOUT_MS=15*60*1000;
+function sanitize(s){return String(s).replace(/[<>"'`&;]/g,"").trim().slice(0,100)}
+function hashPassword(pw){let h=0;const s="zenoho_salt_x9z_"+pw;for(let i=0;i<s.length;i++){h=((h<<5)-h)+s.charCodeAt(i);h|=0}return h.toString(36)}
+function validateEmail(e){return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)}
+function validatePassword(p){return p.length>=8&&/[A-Z]/.test(p)&&/[0-9]/.test(p)}
+function getRateLimit(){try{return JSON.parse(sessionStorage.getItem("zn_rl")||"{}")}catch{return{}}}
+function setRateLimit(d){try{sessionStorage.setItem("zn_rl",JSON.stringify(d))}catch{}}
+function checkRateLimit(key){
+  const rl=getRateLimit(),now=Date.now();
+  if(!rl[key])rl[key]={count:0,first:now,locked:false,lockUntil:0};
+  if(rl[key].locked&&now<rl[key].lockUntil){const m=Math.ceil((rl[key].lockUntil-now)/60000);return{allowed:false,msg:`Too many attempts. Try again in ${m} min.`}}
+  if(rl[key].locked)rl[key]={count:0,first:now,locked:false,lockUntil:0};
+  if(now-rl[key].first>LOCKOUT_MS)rl[key]={count:0,first:now,locked:false,lockUntil:0};
+  rl[key].count++;
+  if(rl[key].count>=MAX_ATTEMPTS){rl[key].locked=true;rl[key].lockUntil=now+LOCKOUT_MS;setRateLimit(rl);return{allowed:false,msg:"Too many attempts. Locked for 15 minutes."}}
+  setRateLimit(rl);return{allowed:true}
+}
+function clearRateLimit(key){const rl=getRateLimit();delete rl[key];setRateLimit(rl)}
+function getSession(){try{return JSON.parse(sessionStorage.getItem("zn_sess")||"null")}catch{return null}}
+function saveSession(u){try{sessionStorage.setItem("zn_sess",JSON.stringify(u))}catch{}}
+function clearSession(){try{sessionStorage.removeItem("zn_sess")}catch{}}
+
+const C={primary:"#4f46e5",accent:"#7c3aed",text:"#1e1b4b",muted:"#6b7280",border:"#e5e7eb",success:"#34d399"};
+const S={
+  page:{minHeight:"100vh",background:"linear-gradient(135deg,#1e1b4b 0%,#312e81 60%,#4c1d95 100%)",display:"flex",alignItems:"center",justifyContent:"center",padding:"20px"},
+  card:{background:"#fff",borderRadius:"24px",padding:"32px",width:"100%",maxWidth:"420px",boxShadow:"0 25px 60px rgba(0,0,0,0.4)"},
+  label:{fontSize:"13px",fontWeight:600,color:C.text,display:"block",marginBottom:"6px"},
+  input:{width:"100%",padding:"12px 14px",border:`2px solid ${C.border}`,borderRadius:"12px",fontSize:"15px",outline:"none",boxSizing:"border-box",transition:"border 0.2s"},
+  btn:{width:"100%",padding:"13px",background:`linear-gradient(135deg,${C.primary},${C.accent})`,color:"#fff",border:"none",borderRadius:"14px",fontSize:"15px",fontWeight:700,cursor:"pointer",boxShadow:"0 4px 15px rgba(79,70,229,0.35)"},
+  err:{background:"#fef2f2",border:"1px solid #fca5a5",color:"#b91c1c",borderRadius:"10px",padding:"10px 14px",fontSize:"13px",marginBottom:"14px"},
+  ok:{background:"#f0fdf4",border:"1px solid #6ee7b7",color:"#065f46",borderRadius:"10px",padding:"10px 14px",fontSize:"13px",marginBottom:"14px"},
+};
+
+function Field({label,type="text",value,onChange,placeholder,maxLength=100,raw=false}){
+  const [focused,setFocused]=React.useState(false);
+  return(
+    <div style={{marginBottom:"14px"}}>
+      {label&&<label style={S.label}>{label}</label>}
+      <input type={type} value={value} placeholder={placeholder} maxLength={maxLength}
+        onChange={e=>onChange(raw?e.target.value:sanitize(e.target.value))}
+        style={{...S.input,borderColor:focused?C.primary:C.border}}
+        onFocus={()=>setFocused(true)} onBlur={()=>setFocused(false)}/>
+    </div>
+  );
+}
+
+const BMI_CATS=[
+  {label:"Underweight",range:[0,18.5],color:"#60a5fa"},
+  {label:"Normal",range:[18.5,25],color:"#34d399"},
+  {label:"Overweight",range:[25,30],color:"#fbbf24"},
+  {label:"Obese",range:[30,Infinity],color:"#f87171"},
+];
+function getBMICat(b){return BMI_CATS.find(c=>b>=c.range[0]&&b<c.range[1])}
+
+function LoginPage({onLogin,onSwitch}){
+  const [email,setEmail]=React.useState(""),[ pw,setPw]=React.useState("");
+  const [err,setErr]=React.useState(""),[ loading,setLoading]=React.useState(false);
+  const submit=async()=>{
+    setErr("");
+    const e=sanitize(email.toLowerCase());
+    if(!validateEmail(e))return setErr("Enter a valid email.");
+    if(!pw)return setErr("Enter your password.");
+    const rl=checkRateLimit("login_"+e);
+    if(!rl.allowed)return setErr(rl.msg);
+    setLoading(true);
+    try{
+      const rows=await sb.get("users",`?email=eq.${encodeURIComponent(e)}&select=*`);
+      await new Promise(r=>setTimeout(r,350));
+      if(!rows||rows.length===0||rows[0].pw_hash!==hashPassword(pw)){setErr("Invalid email or password.");setLoading(false);return}
+      clearRateLimit("login_"+e);
+      const u={email:e,name:rows[0].name,age:rows[0].age,gender:rows[0].gender,joinedAt:rows[0].joined_at};
+      saveSession(u);onLogin(u);
+    }catch{setErr("Connection error. Please try again.")}
+    setLoading(false);
+  };
+  return(
+    <div style={S.page}>
+      <div style={S.card}>
+        <div style={{textAlign:"center",marginBottom:"24px"}}>
+          <div style={{fontSize:"36px"}}>⚡</div>
+          <h1 style={{margin:"4px 0 0",fontSize:"24px",fontWeight:800,color:C.text}}>Welcome back</h1>
+          <p style={{margin:"6px 0 0",color:C.muted,fontSize:"13px"}}>Sign in to Zenoho</p>
+        </div>
+        {err&&<div style={S.err}>⚠️ {err}</div>}
+        <Field label="Email" type="email" value={email} onChange={setEmail} placeholder="you@email.com"/>
+        <Field label="Password" type="password" value={pw} onChange={setPw} placeholder="Your password" maxLength={72} raw/>
+        <button style={{...S.btn,opacity:loading?0.7:1}} onClick={submit} disabled={loading}>{loading?"Signing in...":"Sign In"}</button>
+        <p style={{textAlign:"center",marginTop:"18px",fontSize:"14px",color:C.muted}}>
+          No account? <span style={{color:C.primary,fontWeight:700,cursor:"pointer"}} onClick={onSwitch}>Create one</span>
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function SignupPage({onLogin,onSwitch}){
+  const [name,setName]=React.useState(""),[ email,setEmail]=React.useState("");
+  const [pw,setPw]=React.useState(""),[ pw2,setPw2]=React.useState("");
+  const [age,setAge]=React.useState(""),[ gender,setGender]=React.useState("");
+  const [err,setErr]=React.useState(""),[ ok,setOk]=React.useState(""),[ loading,setLoading]=React.useState(false);
+  const submit=async()=>{
+    setErr("");setOk("");
+    const n=sanitize(name),e=sanitize(email.toLowerCase());
+    if(n.length<2)return setErr("Enter your full name (min 2 chars).");
+    if(!validateEmail(e))return setErr("Enter a valid email.");
+    if(!validatePassword(pw))return setErr("Password: 8+ chars, 1 uppercase, 1 number.");
+    if(pw!==pw2)return setErr("Passwords do not match.");
+    if(!age||+age<10||+age>100)return setErr("Enter a valid age (10-100).");
+    if(!gender)return setErr("Select a gender.");
+    const rl=checkRateLimit("signup");
+    if(!rl.allowed)return setErr(rl.msg);
+    setLoading(true);
+    try{
+      const existing=await sb.get("users",`?email=eq.${encodeURIComponent(e)}&select=email`);
+      if(existing&&Array.isArray(existing)&&existing.length>0){setErr("Email already registered.");setLoading(false);return}
+      await sb.post("users",{name:n,email:e,pw_hash:hashPassword(pw),age:+age,gender});
+      clearRateLimit("signup");
+      const u={email:e,name:n,age:+age,gender,joinedAt:new Date().toISOString()};
+      saveSession(u);setOk("Account created! Welcome to Zenoho 🎉");
+      setTimeout(()=>onLogin(u),800);
+    }catch(ex){setErr(ex.message||"Signup failed. Try again.")}
+    setLoading(false);
+  };
+  return(
+    <div style={S.page}>
+      <div style={{...S.card,maxWidth:"460px"}}>
+        <div style={{textAlign:"center",marginBottom:"20px"}}>
+          <div style={{fontSize:"36px"}}>✨</div>
+          <h1 style={{margin:"4px 0 0",fontSize:"22px",fontWeight:800,color:C.text}}>Create your account</h1>
+          <p style={{margin:"6px 0 0",color:C.muted,fontSize:"13px"}}>Join Zenoho — your health companion</p>
+        </div>
+        {err&&<div style={S.err}>⚠️ {err}</div>}
+        {ok&&<div style={S.ok}>✅ {ok}</div>}
+        <Field label="Full Name" value={name} onChange={setName} placeholder="e.g. Rahul Sharma"/>
+        <Field label="Email" type="email" value={email} onChange={setEmail} placeholder="you@email.com"/>
+        <Field label="Password" type="password" value={pw} onChange={setPw} placeholder="8+ chars, 1 uppercase, 1 number" maxLength={72} raw/>
+        <Field label="Confirm Password" type="password" value={pw2} onChange={setPw2} placeholder="Repeat password" maxLength={72} raw/>
+        <div style={{display:"flex",gap:"12px"}}>
+          <div style={{flex:1}}><Field label="Age" type="number" value={age} onChange={setAge} placeholder="e.g. 28" maxLength={3}/></div>
+          <div style={{flex:1,marginBottom:"14px"}}>
+            <label style={S.label}>Gender</label>
+            <select value={gender} onChange={e=>setGender(e.target.value)} style={{...S.input,appearance:"none"}}>
+              <option value="">Select</option>
+              <option>Male</option><option>Female</option><option>Other</option>
+            </select>
+          </div>
+        </div>
+        <p style={{fontSize:"11px",color:C.muted,marginBottom:"14px",lineHeight:1.6}}>🔒 Your data is stored securely. We never sell your data.</p>
+        <button style={{...S.btn,opacity:loading?0.7:1}} onClick={submit} disabled={loading}>{loading?"Creating account...":"Create Account"}</button>
+        <p style={{textAlign:"center",marginTop:"18px",fontSize:"14px",color:C.muted}}>
+          Already have an account? <span style={{color:C.primary,fontWeight:700,cursor:"pointer"}} onClick={onSwitch}>Sign in</span>
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function Dashboard({user,onLogout}){
+  const [tab,setTab]=React.useState("bmi");
+  const [unit,setUnit]=React.useState("metric");
+  const [height,setHeight]=React.useState(""),[ weight,setWeight]=React.useState("");
+  const [heightFt,setHeightFt]=React.useState(""),[ heightIn,setHeightIn]=React.useState("");
+  const [bmi,setBmi]=React.useState(null),[ cat,setCat]=React.useState(null);
+  const [history,setHistory]=React.useState([]);
+  const [saving,setSaving]=React.useState(false),[ saved,setSaved]=React.useState(false);
+  const [loadingHistory,setLoadingHistory]=React.useState(false);
+
+  const loadHistory=React.useCallback(async()=>{
+    setLoadingHistory(true);
+    try{const rows=await sb.get("bmi_logs",`?user_email=eq.${encodeURIComponent(user.email)}&order=logged_at.desc&limit=10`);setHistory(rows||[])}catch{}
+    setLoadingHistory(false);
+  },[user.email]);
+
+  React.useEffect(()=>{if(tab==="history")loadHistory()},[tab,loadHistory]);
+
+  const calcBMI=async()=>{
+    let h,w,hDisplay,wDisplay;
+    if(unit==="metric"){h=parseFloat(height)/100;w=parseFloat(weight);hDisplay=`${height} cm`;wDisplay=`${weight} kg`}
+    else{h=(parseFloat(heightFt)*12+parseFloat(heightIn||0))*0.0254;w=parseFloat(weight)*0.453592;hDisplay=`${heightFt}ft ${heightIn||0}in`;wDisplay=`${weight} lbs`}
+    if(!h||!w||h<=0||w<=0)return;
+    const result=(w/(h*h)).toFixed(1);const c=getBMICat(parseFloat(result));
+    setBmi(result);setCat(c);setSaved(false);setSaving(true);
+    try{await sb.post("bmi_logs",{user_email:user.email,bmi:parseFloat(result),category:c.label,height:hDisplay,weight:wDisplay});setSaved(true)}catch{}
+    setSaving(false);
+  };
+
+  const tabs=[{id:"bmi",label:"📊 BMI"},{id:"profile",label:"👤 Profile"},{id:"history",label:"📈 History"}];
+
+  return(
+    <div style={{minHeight:"100vh",background:"linear-gradient(135deg,#1e1b4b 0%,#312e81 60%,#4c1d95 100%)",fontFamily:"'Segoe UI',sans-serif"}}>
+      <div style={{maxWidth:"480px",margin:"0 auto"}}>
+        <div style={{background:"rgba(255,255,255,0.08)",padding:"16px 24px",display:"flex",justifyContent:"space-between",alignItems:"center",borderBottom:"1px solid rgba(255,255,255,0.1)"}}>
+          <div>
+            <div style={{fontSize:"20px",fontWeight:800,color:"#fff"}}>⚡ Zenoho</div>
+            <div style={{fontSize:"12px",color:"rgba(255,255,255,0.6)"}}>Hi, {user.name.split(" ")[0]} 👋</div>
+          </div>
+          <button onClick={()=>{clearSession();onLogout()}} style={{background:"rgba(255,255,255,0.15)",border:"none",color:"#fff",padding:"8px 16px",borderRadius:"10px",fontSize:"13px",fontWeight:600,cursor:"pointer"}}>Sign Out</button>
+        </div>
+        <div style={{display:"flex",background:"rgba(255,255,255,0.06)",borderBottom:"1px solid rgba(255,255,255,0.1)"}}>
+          {tabs.map(t=>(
+            <button key={t.id} onClick={()=>setTab(t.id)}
+              style={{flex:1,padding:"14px 8px",border:"none",background:"transparent",color:tab===t.id?"#fff":"rgba(255,255,255,0.5)",fontSize:"13px",fontWeight:tab===t.id?700:400,cursor:"pointer",borderBottom:tab===t.id?"3px solid #7c3aed":"3px solid transparent"}}>
+              {t.label}
+            </button>
+          ))}
+        </div>
+        <div style={{padding:"24px 20px"}}>
+          {tab==="bmi"&&(
+            <div style={{background:"#fff",borderRadius:"24px",padding:"32px",boxShadow:"0 25px 60px rgba(0,0,0,0.4)"}}>
+              <h2 style={{margin:"0 0 18px",fontSize:"20px",fontWeight:800,color:C.text}}>BMI Calculator</h2>
+              <div style={{display:"flex",background:"#f3f4f6",borderRadius:"12px",padding:"4px",marginBottom:"18px"}}>
+                {["metric","imperial"].map(u=>(
+                  <button key={u} onClick={()=>setUnit(u)} style={{flex:1,padding:"9px",border:"none",borderRadius:"10px",cursor:"pointer",fontWeight:600,fontSize:"13px",background:unit===u?C.primary:"transparent",color:unit===u?"#fff":C.muted}}>
+                    {u.charAt(0).toUpperCase()+u.slice(1)}
+                  </button>
+                ))}
+              </div>
+              {unit==="metric"
+                ?<Field label="Height (cm)" type="number" value={height} onChange={setHeight} placeholder="e.g. 175"/>
+                :<div style={{display:"flex",gap:"10px"}}><Field label="Feet" type="number" value={heightFt} onChange={setHeightFt} placeholder="ft"/><Field label="Inches" type="number" value={heightIn} onChange={setHeightIn} placeholder="in"/></div>
+              }
+              <Field label={`Weight (${unit==="metric"?"kg":"lbs"})`} type="number" value={weight} onChange={setWeight} placeholder={unit==="metric"?"e.g. 70":"e.g. 154"}/>
+              <button style={S.btn} onClick={calcBMI}>Calculate BMI</button>
+              {bmi&&cat&&(
+                <div style={{marginTop:"18px",background:"#f8f7ff",border:`2px solid ${cat.color}`,borderRadius:"16px",padding:"20px",textAlign:"center"}}>
+                  <div style={{fontSize:"48px",fontWeight:900,color:cat.color}}>{bmi}</div>
+                  <div style={{fontSize:"18px",fontWeight:700,color:C.text}}>{cat.label}</div>
+                  <div style={{fontSize:"12px",color:saving?C.muted:saved?C.success:C.muted,marginTop:"8px",fontWeight:600}}>
+                    {saving?"⏳ Saving...":saved?"✅ Saved to database!":""}
+                  </div>
+                  <div style={{display:"flex",borderRadius:"8px",overflow:"hidden",marginTop:"14px",fontSize:"11px",fontWeight:600}}>
+                    {BMI_CATS.map(c=><div key={c.label} style={{flex:1,background:c.color,color:"#fff",padding:"5px 2px",textAlign:"center",opacity:cat.label===c.label?1:0.4}}>{c.label}</div>)}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+          {tab==="profile"&&(
+            <div style={{background:"#fff",borderRadius:"24px",padding:"32px",boxShadow:"0 25px 60px rgba(0,0,0,0.4)"}}>
+              <div style={{textAlign:"center",marginBottom:"24px"}}>
+                <div style={{width:"72px",height:"72px",borderRadius:"50%",background:`linear-gradient(135deg,${C.primary},${C.accent})`,display:"flex",alignItems:"center",justifyContent:"center",fontSize:"28px",margin:"0 auto 12px",color:"#fff",fontWeight:800}}>{user.name[0].toUpperCase()}</div>
+                <div style={{fontSize:"20px",fontWeight:800,color:C.text}}>{user.name}</div>
+                <div style={{fontSize:"13px",color:C.muted}}>{user.email}</div>
+              </div>
+              {[{label:"Age",value:user.age+" years"},{label:"Gender",value:user.gender},{label:"Member Since",value:new Date(user.joinedAt).toLocaleDateString("en-IN",{day:"numeric",month:"long",year:"numeric"})}].map(r=>(
+                <div key={r.label} style={{display:"flex",justifyContent:"space-between",padding:"12px 16px",background:"#f8f7ff",borderRadius:"12px",marginBottom:"10px"}}>
+                  <span style={{fontSize:"13px",color:C.muted,fontWeight:600}}>{r.label}</span>
+                  <span style={{fontSize:"13px",color:C.text,fontWeight:700}}>{r.value}</span>
+                </div>
+              ))}
+              <div style={{marginTop:"12px",padding:"14px",background:"#f0fdf4",borderRadius:"12px",border:"1px solid #6ee7b7",fontSize:"12px",color:"#065f46",lineHeight:1.6}}>
+                🔒 Your data is securely stored in Supabase. Never shared or sold.
+              </div>
+            </div>
+          )}
+          {tab==="history"&&(
+            <div style={{background:"#fff",borderRadius:"24px",padding:"32px",boxShadow:"0 25px 60px rgba(0,0,0,0.4)"}}>
+              <h2 style={{margin:"0 0 18px",fontSize:"20px",fontWeight:800,color:C.text}}>BMI History</h2>
+              {loadingHistory?<div style={{textAlign:"center",padding:"40px 0",color:C.muted}}>Loading...</div>
+                :history.length===0?<div style={{textAlign:"center",padding:"40px 0",color:C.muted}}><div style={{fontSize:"40px",marginBottom:"12px"}}>📊</div>No BMI records yet!</div>
+                :history.map((h,i)=>(
+                  <div key={i} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"12px 16px",background:i%2===0?"#f8f7ff":"#fff",borderRadius:"12px",marginBottom:"8px",border:"1px solid #ede9fe"}}>
+                    <div>
+                      <div style={{fontSize:"22px",fontWeight:800,color:C.primary}}>{h.bmi}</div>
+                      <div style={{fontSize:"12px",color:C.muted}}>{h.height} · {h.weight}</div>
+                      <div style={{fontSize:"11px",color:C.muted}}>{new Date(h.logged_at).toLocaleDateString("en-IN",{day:"numeric",month:"short",year:"numeric"})}</div>
+                    </div>
+                    <div style={{background:getBMICat(h.bmi)?.color,color:"#fff",padding:"4px 12px",borderRadius:"20px",fontSize:"12px",fontWeight:700}}>{h.category}</div>
+                  </div>
+                ))
+              }
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function App(){
+  const [screen,setScreen]=React.useState("login");
+  const [user,setUser]=React.useState(null);
+  React.useEffect(()=>{const s=getSession();if(s){setUser(s);setScreen("dashboard")}},[]);
+  if(screen==="dashboard"&&user)return React.createElement(Dashboard,{user,onLogout:()=>{setUser(null);setScreen("login")}});
+  if(screen==="signup")return React.createElement(SignupPage,{onLogin:u=>{setUser(u);setScreen("dashboard")},onSwitch:()=>setScreen("login")});
+  return React.createElement(LoginPage,{onLogin:u=>{setUser(u);setScreen("dashboard")},onSwitch:()=>setScreen("signup")});
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(React.createElement(App));
+</script>
+</body>
+</html>
